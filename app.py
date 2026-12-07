@@ -670,6 +670,19 @@ async def account_password(account_id: int):
     )
 
 
+@app.post("/api/accounts/{account_id}/username")
+async def account_username(account_id: int):
+    with connect() as db:
+        row = db.execute("SELECT 1 FROM accounts WHERE id=?", (account_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Cuenta no encontrada")
+    username, _ = _stored_account_credentials(account_id)
+    return JSONResponse(
+        {"username": username},
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
+
+
 @app.get("/api/accounts/{account_id}/login-status")
 async def account_login_status(account_id: int):
     with _login_status_lock:

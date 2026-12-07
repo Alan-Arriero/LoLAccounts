@@ -218,6 +218,7 @@ button:disabled {
 .account-card .card-actions .account-action[data-copy-password] { --action-color: #72f5a3; --action-rgb: 114, 245, 163; }
 
 .account-card .card-actions .account-action[data-copy-password] svg { transform: translateY(3px); }
+.account-card .card-actions .account-action[data-copy-username] { --action-color: #91a7bc; --action-rgb: 145, 167, 188; }
 
 .account-card .card-actions .account-action svg {
   width: 16px;

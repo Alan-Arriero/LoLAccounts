@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "rift-vault"
-version = "0.2.49"
+version = "0.2.50"
 description = "Neon League of Legends account manager for EUW"
 authors = ["Rift Vault"]
 readme = "README.md"

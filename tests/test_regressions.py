@@ -144,6 +144,38 @@ class AccountRegressionTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(raised.exception.status_code, 409)
 
+    async def test_username_endpoint_returns_only_username_without_caching(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            database = Path(temporary) / "accounts.db"
+            with (
+                patch.object(app, "DB_PATH", database),
+                patch.object(app, "connect", side_effect=lambda: closing_connection(database)),
+            ):
+                app.init_db()
+                with closing_connection(database) as db:
+                    cursor = db.execute(
+                        "INSERT INTO accounts(game_name, tag_line) VALUES(?, ?)",
+                        ("TestAccount", "EUW"),
+                    )
+                    account_id = cursor.lastrowid
+
+                with patch.object(
+                    app.keyring,
+                    "get_password",
+                    return_value=json.dumps({"username": "player", "password": "do-not-return"}),
+                ) as get_password:
+                    response = await app.account_username(account_id)
+
+                self.assertEqual(json.loads(response.body), {"username": "player"})
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertEqual(response.headers["pragma"], "no-cache")
+                get_password.assert_called_once_with(app.KEYRING_SERVICE, str(account_id))
+                with patch.object(app.keyring, "get_password", return_value=None):
+                    with self.assertRaises(HTTPException) as raised:
+                        await app.account_username(account_id)
+
+            self.assertEqual(raised.exception.status_code, 409)
+
     async def test_adds_a_second_account_without_an_euw_rank_entry(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             database = Path(temporary) / "accounts.db"
