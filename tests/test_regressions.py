@@ -17,6 +17,7 @@ from fastapi import HTTPException
 
 import app
 import updater
+import riot_login
 
 
 @contextmanager
@@ -347,6 +348,50 @@ class AccountRegressionTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(no_flex_refresh_needed)
             self.assertEqual(account["game_name"], "One")
             self.assertIsNone(account["summoner_level"])
+
+
+class RiotLoginRegressionTests(unittest.TestCase):
+    def test_existing_client_is_restarted_if_local_api_was_not_ready(self) -> None:
+        class FakeApi:
+            def __init__(self, ready: bool):
+                self.is_ready = ready
+
+            def ready(self) -> bool:
+                return self.is_ready
+
+            def username(self) -> None:
+                return None
+
+        calls: list[str] = []
+        client = Path("C:/Riot Games/Riot Client/RiotClientServices.exe")
+
+        class FakeRenderer:
+            def __init__(self, _script: Path):
+                pass
+
+            def start(self, _path: Path, _args: list[str]) -> None:
+                calls.append("renderer")
+                raise riot_login.LoginFailure("stop after renderer launch")
+
+            def close(self) -> None:
+                pass
+
+        with (
+            patch.object(riot_login, "_client_processes", return_value=[object()]),
+            patch.object(riot_login, "_service_args", return_value=[]),
+            patch.object(riot_login, "_local_api", return_value=FakeApi(False)),
+            patch.object(riot_login, "_quiet_popen", side_effect=lambda *_: calls.append("launch")),
+            patch.object(riot_login, "_wait_api", return_value=FakeApi(True)),
+            patch.object(riot_login, "_stop_client", side_effect=lambda *_: calls.append("stop")),
+            patch.object(riot_login, "_league_is_running", return_value=False),
+            patch.object(riot_login, "_renderer_args", return_value=(client, [])),
+            patch.object(riot_login, "Renderer", FakeRenderer),
+            patch.object(riot_login, "_restore_client"),
+        ):
+            with self.assertRaisesRegex(riot_login.LoginFailure, "stop after renderer launch"):
+                riot_login.run_login(client, "player", "unused", lambda *_: None)
+
+        self.assertEqual(calls, ["launch", "stop", "launch", "renderer"])
 
 
 class UpdaterRegressionTests(unittest.TestCase):

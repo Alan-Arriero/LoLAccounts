@@ -560,6 +560,7 @@ def run_login(client_path: Path, username: str, password: str,
         if was_running or (not started_headless and _client_processes(root)):
             stopped = True
             _stop_client(root)
+            started_headless = False
         if not started_headless:
             try:
                 _quiet_popen([str(client_path), "--headless", *service_args], root)

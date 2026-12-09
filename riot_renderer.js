@@ -8,14 +8,28 @@
     ready: () => !!field("username") && !!field("password")
       && document.querySelector('[data-testid="login-form"]')?.dataset.loggingIn === "false",
     async fill(username, password) {
-      if (navigator.webdriver || !this.ready()) return false;
-      const script = [...document.scripts].find(s => new URL(s.src || location.href).pathname.endsWith("/renderer.js"));
-      if (!script) return false;
+      if (navigator.webdriver) return false;
+      const deadline = Date.now() + 10000;
+      let script;
+      while (Date.now() < deadline) {
+        script = [...document.scripts].find(s => new URL(s.src || location.href).pathname.endsWith("/renderer.js"));
+        if (this.ready() && script) break;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      if (!script || !this.ready()) return false;
       const source = await (await fetch(script.src)).text();
       const exportName = source.slice(-30000).match(/getBinding as ([\w$]+)/)?.[1];
       if (!exportName) return false;
       const module = await import(script.src);
       const binding = module[exportName]();
+      while (Date.now() < deadline && !["username", "password"].every(name => {
+        const input = field(name);
+        return input && !input.disabled && typeof props(input)?.onChange === "function";
+      })) await new Promise(resolve => setTimeout(resolve, 100));
+      if (!["username", "password"].every(name => {
+        const input = field(name);
+        return input && !input.disabled && typeof props(input)?.onChange === "function";
+      })) return false;
       const original = binding.post;
       // Capture fixed response categories before Riot resets its auth session.
       // Recheck the actual submitted account as well as the visible field state.
@@ -42,13 +56,19 @@
       windowAction("Window.Minimize");
       for (const [name, value] of [["username", username], ["password", password]]) {
         const input = field(name);
-        if (typeof props(input)?.onChange !== "function" || input.disabled) return false;
+        const onChange = props(input)?.onChange;
+        if (typeof onChange !== "function" || input.disabled) return false;
         input.value = value;
-        props(input).onChange({ target: input, currentTarget: input });
+        onChange({ target: input, currentTarget: input });
+        await new Promise(resolve => setTimeout(resolve, 0));
       }
-      await new Promise(resolve => setTimeout(resolve, 300));
-      return [["username", username], ["password", password]].every(([name, value]) =>
-        field(name)?.value === value && props(field(name))?.value === value);
+      const valuesDeadline = Date.now() + 5000;
+      while (Date.now() < valuesDeadline) {
+        if ([["username", username], ["password", password]].every(([name, value]) =>
+          field(name)?.value === value && props(field(name))?.value === value)) return true;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      return false;
     },
     submit() {
       const form = field("password")?.form;
