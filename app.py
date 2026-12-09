@@ -152,6 +152,7 @@ def _preferences() -> dict[str, bool | str | int]:
         "launch_minimized": _setting("launch_minimized") == "true",
         "language": _setting("language", "es"),
         "accounts_per_row": int(_setting("accounts_per_row", "3")),
+        "sort_order": _setting("sort_order", "name"),
     }
 
 
@@ -183,6 +184,7 @@ class AppSettings(BaseModel):
     launch_minimized: bool = False
     language: Literal["es", "en"] = "es"
     accounts_per_row: Literal[2, 3, 4] = 3
+    sort_order: Literal["name", "rank", "rank-asc", "winrate"] = "name"
 
 
 @app.get("/api/settings")
@@ -204,7 +206,8 @@ async def put_settings(payload: AppSettings):
              ("launch_on_windows", str(payload.launch_on_windows).lower()),
              ("launch_minimized", str(payload.launch_minimized).lower()),
              ("language", payload.language),
-             ("accounts_per_row", str(payload.accounts_per_row))),
+             ("accounts_per_row", str(payload.accounts_per_row)),
+             ("sort_order", payload.sort_order)),
         )
     return _preferences()
 

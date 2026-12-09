@@ -112,6 +112,24 @@ class AccountRegressionTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(saved["launch_minimized"])
             set_autostart.assert_called_once_with(True, True)
 
+    async def test_sort_order_setting_defaults_and_persists(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            database = Path(temporary) / "accounts.db"
+            with (
+                patch.object(app, "DB_PATH", database),
+                patch.object(app, "connect", side_effect=lambda: closing_connection(database)),
+            ):
+                app.init_db()
+                self.assertEqual((await app.get_settings())["sort_order"], "name")
+                settings = app.AppSettings(
+                    close_after_login=False,
+                    launch_on_windows=False,
+                    sort_order="rank",
+                )
+                saved = await app.put_settings(settings)
+                self.assertEqual(saved["sort_order"], "rank")
+                self.assertEqual((await app.get_settings())["sort_order"], "rank")
+
     async def test_password_endpoint_reads_keyring_without_caching_response(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             database = Path(temporary) / "accounts.db"
