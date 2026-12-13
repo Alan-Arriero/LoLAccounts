@@ -7,6 +7,24 @@
   globalThis.__leagueAccountsLogin = {
     ready: () => !!field("username") && !!field("password")
       && document.querySelector('[data-testid="login-form"]')?.dataset.loggingIn === "false",
+    bindingTarget(script, source) {
+      let url = script.src;
+      let exportName = source.slice(-30000).match(/getBinding as ([\w$]+)/)?.[1];
+      if (!exportName) {
+        for (const [, names, from] of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']([^"']+)["']/g)) {
+          for (const specifier of names.split(",")) {
+            const [imported, local = imported] = specifier.trim().split(/\s+as\s+/);
+            if (local === "getBinding") {
+              url = new URL(from, script.src).href;
+              exportName = imported;
+              break;
+            }
+          }
+          if (exportName) break;
+        }
+      }
+      return exportName ? { url, exportName } : null;
+    },
     async fill(username, password) {
       if (navigator.webdriver) return false;
       const deadline = Date.now() + 10000;
@@ -18,10 +36,13 @@
       }
       if (!script || !this.ready()) return false;
       const source = await (await fetch(script.src)).text();
-      const exportName = source.slice(-30000).match(/getBinding as ([\w$]+)/)?.[1];
-      if (!exportName) return false;
-      const module = await import(script.src);
-      const binding = module[exportName]();
+      const target = this.bindingTarget(script, source);
+      if (!target) return false;
+      const module = await import(target.url);
+      const getBinding = module[target.exportName];
+      if (typeof getBinding !== "function") return false;
+      const binding = getBinding();
+      if (typeof binding?.post !== "function") return false;
       while (Date.now() < deadline && !["username", "password"].every(name => {
         const input = field(name);
         return input && !input.disabled && typeof props(input)?.onChange === "function";
