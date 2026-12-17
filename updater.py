@@ -16,7 +16,7 @@ import httpx
 
 OWNER = "Alan-Arriero"
 REPO = "LoLAccounts"
-CURRENT_VERSION = "0.2.58"
+CURRENT_VERSION = "0.2.59"
 UPDATE_CHECK_INTERVAL = 300
 EXECUTABLE_NAME = "Rift Vault.exe"
 API = f"https://api.github.com/repos/{OWNER}/{REPO}/releases/latest"

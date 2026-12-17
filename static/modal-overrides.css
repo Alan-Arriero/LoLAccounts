@@ -1,22 +1,55 @@
 .modal-close {
-  top: 14px;
-  right: 14px;
+  top: 11px;
+  right: 12px;
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
   padding: 0;
-  border: 1px solid rgba(86, 245, 236, 0.3);
-  border-radius: 0;
-  background: rgba(86, 245, 236, 0.06);
-  font-size: 22px;
+  border: 0;
+  border-image: none;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  color: rgba(193, 207, 224, 0.72);
+  font-size: 0;
   line-height: 1;
   transform: none;
+  transition: color 180ms ease, filter 180ms ease, transform 180ms ease;
 }
 
-.modal-close:hover {
-  border-color: rgba(86, 245, 236, 0.75);
-  background: rgba(86, 245, 236, 0.13);
+.modal-close::before,
+.modal-close::after {
+  position: absolute;
+  width: 17px;
+  height: 1.5px;
+  border-radius: 2px;
+  background: currentColor;
+  content: "";
+}
+
+.modal-close::before {
+  transform: rotate(45deg);
+}
+
+.modal-close::after {
+  transform: rotate(-45deg);
+}
+
+.modal-close:hover,
+.modal-close:focus-visible {
+  border: 0;
+  border-image: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--cyan);
+  filter: drop-shadow(0 0 7px rgba(86, 245, 236, 0.58));
+  outline: none;
+  transform: scale(1.08);
+}
+
+.modal-close:active {
+  transform: scale(0.94);
 }
 
 #account-modal .modal-description {
