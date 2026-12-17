@@ -375,11 +375,12 @@ class AccountUpdate(BaseModel):
 
 
 async def riot_get(url: str, *, not_found_detail: str = "No se encontró el recurso solicitado en Riot Games") -> dict | list:
-    if not RIOT_KEY:
+    api_key = load_riot_api_key()
+    if not api_key:
         raise HTTPException(503, "Configura RIOT_API_KEY en el archivo .env")
     try:
         async with httpx.AsyncClient(timeout=12) as client:
-            response = await client.get(url, headers={"X-Riot-Token": RIOT_KEY})
+            response = await client.get(url, headers={"X-Riot-Token": api_key})
     except httpx.HTTPError as exc:
         raise HTTPException(502, "No se pudo conectar con Riot Games") from exc
     if response.status_code == 404:
@@ -388,6 +389,8 @@ async def riot_get(url: str, *, not_found_detail: str = "No se encontró el recu
         raise HTTPException(502, "La API key de Riot no es válida o ha caducado")
     if response.status_code == 429:
         raise HTTPException(429, "Límite de peticiones de Riot alcanzado; inténtalo más tarde")
+    if response.status_code == 400:
+        raise HTTPException(502, "Riot Games rechazó la consulta por un identificador PUUID o petición no válida")
     if response.is_error:
         raise HTTPException(502, f"Riot Games respondió con el error {response.status_code}")
     return response.json()
@@ -584,20 +587,6 @@ async def update_account(account_id: int, payload: AccountUpdate):
         if not row:
             raise HTTPException(404, "Cuenta no encontrada")
         return public(row)
-
-
-@app.post("/api/accounts/{account_id}/refresh")
-async def refresh_account(account_id: int):
-    with connect() as db:
-        row = db.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
-    if not row:
-        raise HTTPException(404, "Cuenta no encontrada")
-    if not row["puuid"]:
-        raise HTTPException(409, "Añade el Riot ID y tag antes de actualizar el rango")
-    await _refresh_rank(account_id, str(row["puuid"]))
-    with connect() as db:
-        return public(db.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone())
-
 
 
 def _stored_account_credentials(account_id: int) -> tuple[str, str]:
