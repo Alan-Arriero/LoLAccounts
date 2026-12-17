@@ -57,6 +57,7 @@ _rank_refreshing = False
 _rank_refresh_last_run: float | None = None
 _rank_refresh_last_error: str | None = None
 _RANK_REFRESH_SETTING = "rank_refresh_last_success"
+_RIOT_BAD_REQUEST_DETAIL = "Riot Games rechazó la consulta por un identificador PUUID o petición no válida"
 
 
 def load_riot_api_key() -> str:
@@ -228,16 +229,39 @@ def _rank_entry(entries: list, queue_type: str) -> dict:
 
 
 async def _refresh_rank(account_id: int, puuid: str) -> None:
-    ranked_data = await riot_get_or_default(
-        f"https://euw1.api.riotgames.com/lol/league/v4/entries/by-puuid/{quote(puuid, safe='')}",
-        [],
-    )
+    try:
+        ranked_data = await riot_get_or_default(
+            f"https://euw1.api.riotgames.com/lol/league/v4/entries/by-puuid/{quote(puuid, safe='')}",
+            [],
+        )
+    except HTTPException as exc:
+        if exc.status_code != 502 or exc.detail != _RIOT_BAD_REQUEST_DETAIL:
+            raise
+        with connect() as db:
+            account = db.execute(
+                "SELECT game_name,tag_line FROM accounts WHERE id=?", (account_id,)
+            ).fetchone()
+        if not account or not account["game_name"] or not account["tag_line"]:
+            raise
+        account_data = await riot_get(
+            "https://europe.api.riotgames.com/riot/account/v1/accounts/by-riot-id/"
+            f"{quote(str(account['game_name']), safe='')}/{quote(str(account['tag_line']), safe='')}",
+            not_found_detail="No se encontró ese Riot ID en las cuentas regionales de Riot",
+        )
+        if not isinstance(account_data, dict) or not account_data.get("puuid"):
+            raise HTTPException(502, "Riot Games no devolvió un PUUID válido para este Riot ID")
+        puuid = str(account_data["puuid"])
+        ranked_data = await riot_get_or_default(
+            f"https://euw1.api.riotgames.com/lol/league/v4/entries/by-puuid/{quote(puuid, safe='')}",
+            [],
+        )
     ranked = ranked_data if isinstance(ranked_data, list) else []
     solo = _rank_entry(ranked, "RANKED_SOLO_5x5")
     flex = _rank_entry(ranked, "RANKED_FLEX_SR")
     with connect() as db:
-        db.execute("""UPDATE accounts SET tier=?,rank=?,flex_tier=?,flex_rank=?,
+        db.execute("""UPDATE accounts SET puuid=?,tier=?,rank=?,flex_tier=?,flex_rank=?,
             league_points=?,wins=?,losses=? WHERE id=?""", (
+            puuid,
             solo.get("tier", "UNRANKED"), solo.get("rank", ""),
             flex.get("tier", "UNRANKED"), flex.get("rank", ""),
             solo.get("leaguePoints", 0), solo.get("wins", 0), solo.get("losses", 0), account_id))
@@ -390,7 +414,7 @@ async def riot_get(url: str, *, not_found_detail: str = "No se encontró el recu
     if response.status_code == 429:
         raise HTTPException(429, "Límite de peticiones de Riot alcanzado; inténtalo más tarde")
     if response.status_code == 400:
-        raise HTTPException(502, "Riot Games rechazó la consulta por un identificador PUUID o petición no válida")
+        raise HTTPException(502, _RIOT_BAD_REQUEST_DETAIL)
     if response.is_error:
         raise HTTPException(502, f"Riot Games respondió con el error {response.status_code}")
     return response.json()

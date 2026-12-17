@@ -1,8 +1,8 @@
 (()=>{
   const $=id=>document.getElementById(id),overlay=$('update-overlay');
   const text=(es,en)=>{try{return localStorage.getItem('rift-vault-language')==='en'?en:es}catch{return es}};
-  let dismissed=false;
-  const hide=()=>{dismissed=true;overlay.classList.remove('visible');overlay.setAttribute('aria-hidden','true')};
+  let dismissedVersion=null;
+  const hide=()=>{dismissedVersion=$('update-version').textContent;overlay.classList.remove('visible');overlay.setAttribute('aria-hidden','true')};
   $('update-close').addEventListener('click',hide);
   $('update-apply').addEventListener('click',async()=>{
     const button=$('update-apply');button.disabled=true;button.textContent=text('REINICIANDO...','RESTARTING...');
@@ -12,10 +12,12 @@
   async function poll(){
     try{
       const r=await fetch('/api/update/status',{cache:'no-store'}),s=await r.json();
-      if(['checking','downloading','ready','error'].includes(s.state)&&!dismissed){overlay.classList.add('visible');overlay.setAttribute('aria-hidden','false')}
+      const version=s.latest_version||'';
+      if(['checking','downloading','ready','error'].includes(s.state)&&dismissedVersion!==version){overlay.classList.add('visible');overlay.setAttribute('aria-hidden','false')}
       if(s.state==='checking'){
         $('update-title').textContent=text('Buscando nuevas versiones','Checking for updates');
         $('update-message').textContent=text('Comprobando las releases públicas de GitHub...','Checking public GitHub releases...');
+        $('update-version').textContent=version;
         $('update-progress').style.setProperty('--progress','22%');$('update-percent').textContent='···';
       }else if(s.state==='downloading'){
         $('update-title').textContent=text('Descargando actualización','Downloading update');
@@ -37,7 +39,7 @@
       }else if(s.state==='current'){
         overlay.classList.remove('visible');overlay.setAttribute('aria-hidden','true');
       }
-      if(s.state==='checking'||s.state==='downloading')setTimeout(poll,s.state==='downloading'?120:900);
+      setTimeout(poll,s.state==='downloading'?120:5000);
     }catch{setTimeout(poll,2500)}
   }
   poll();

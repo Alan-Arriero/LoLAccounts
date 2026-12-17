@@ -16,13 +16,15 @@ import httpx
 
 OWNER = "Alan-Arriero"
 REPO = "LoLAccounts"
-CURRENT_VERSION = "0.2.57"
+CURRENT_VERSION = "0.2.58"
+UPDATE_CHECK_INTERVAL = 300
 EXECUTABLE_NAME = "Rift Vault.exe"
 API = f"https://api.github.com/repos/{OWNER}/{REPO}/releases/latest"
 ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 _lock = threading.Lock()
 _status: dict = {"state": "idle", "progress": 0, "current_version": CURRENT_VERSION, "latest_version": CURRENT_VERSION}
 _worker: threading.Thread | None = None
+_stop = threading.Event()
 
 
 def status() -> dict:
@@ -65,7 +67,8 @@ def _check_and_download() -> None:
     if not getattr(sys, "frozen", False):
         _set(state="current")
         return
-    _set(state="checking", progress=0)
+    if status()["state"] not in ("current", "ready"):
+        _set(state="checking", progress=0)
     try:
         headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
         tls_context = ssl.create_default_context()
@@ -75,44 +78,63 @@ def _check_and_download() -> None:
             follow_redirects=True,
             headers=headers,
         ) as client:
-            response = client.get(API)
-            response.raise_for_status()
-            release = response.json()
-            tag = str(release.get("tag_name", ""))
-            if _version(tag) <= _version(CURRENT_VERSION):
-                _set(state="current", latest_version=tag or CURRENT_VERSION)
-                return
-            asset = next((item for item in release.get("assets", []) if item.get("name") == "LoLAccounts-windows-x64.zip"), None)
-            if not asset:
-                _set(state="error", error="La release no contiene el instalador de Windows.")
-                return
-            _set(state="downloading", progress=0, latest_version=tag)
             staging = ROOT / ".update-staging"
-            if staging.exists():
-                shutil.rmtree(staging, ignore_errors=True)
-            staging.mkdir(parents=True, exist_ok=True)
-            archive = staging / "release.zip"
-            total = int(asset.get("size") or 0)
-            downloaded = 0
-            with client.stream("GET", asset["browser_download_url"]) as stream:
-                stream.raise_for_status()
-                total = int(stream.headers.get("content-length") or total)
-                with archive.open("wb") as output:
-                    for chunk in stream.iter_bytes(16 * 1024):
-                        if chunk:
-                            output.write(chunk)
-                            downloaded += len(chunk)
-                            # Keep the true byte-based progress, including fractions, for smooth UI updates.
-                            _set(progress=min(99.9, downloaded * 100 / total) if total else 0)
-            payload = _safe_extract(archive, staging / "payload")
-            archive.unlink(missing_ok=True)
-            _set(state="ready", progress=100, latest_version=tag, payload=str(payload))
+            downloaded_tag: str | None = None
+            downloaded_payload: Path | None = None
+            while True:
+                response = client.get(API)
+                response.raise_for_status()
+                release = response.json()
+                tag = str(release.get("tag_name", ""))
+                if _version(tag) <= _version(CURRENT_VERSION):
+                    if downloaded_tag and downloaded_payload:
+                        _set(state="ready", progress=100, latest_version=downloaded_tag,
+                             payload=str(downloaded_payload))
+                    elif status()["state"] != "ready":
+                        _set(state="current", latest_version=tag or CURRENT_VERSION)
+                    return
+                current = status()
+                if current["state"] == "ready" and _version(tag) <= _version(current["latest_version"]):
+                    return
+                if downloaded_tag and _version(tag) <= _version(downloaded_tag) and downloaded_payload:
+                    _set(state="ready", progress=100, latest_version=downloaded_tag,
+                         payload=str(downloaded_payload))
+                    return
+                asset = next((item for item in release.get("assets", [])
+                              if item.get("name") == "LoLAccounts-windows-x64.zip"), None)
+                if not asset:
+                    _set(state="error", latest_version=tag,
+                         error="La release no contiene el instalador de Windows.")
+                    return
+                _set(state="downloading", progress=0, latest_version=tag)
+                if staging.exists():
+                    shutil.rmtree(staging, ignore_errors=True)
+                staging.mkdir(parents=True, exist_ok=True)
+                archive = staging / "release.zip"
+                total = int(asset.get("size") or 0)
+                downloaded = 0
+                with client.stream("GET", asset["browser_download_url"]) as stream:
+                    stream.raise_for_status()
+                    total = int(stream.headers.get("content-length") or total)
+                    with archive.open("wb") as output:
+                        for chunk in stream.iter_bytes(16 * 1024):
+                            if chunk:
+                                output.write(chunk)
+                                downloaded += len(chunk)
+                                _set(progress=min(99.9, downloaded * 100 / total) if total else 0)
+                downloaded_payload = _safe_extract(archive, staging / "payload")
+                archive.unlink(missing_ok=True)
+                downloaded_tag = tag
     except Exception as exc:
-        _set(state="error", error=f"No se pudo descargar la actualización: {exc}")
+        if status()["state"] != "ready":
+            _set(state="error", error=f"No se pudo descargar la actualización: {exc}")
 
 
 def _update_worker() -> None:
-    _check_and_download()
+    while not _stop.is_set():
+        _check_and_download()
+        if _stop.wait(UPDATE_CHECK_INTERVAL):
+            return
 
 
 def start() -> None:
@@ -122,6 +144,7 @@ def start() -> None:
         return
     if _worker is not None:
         return
+    _stop.clear()
     _worker = threading.Thread(target=_update_worker, name="release-updater", daemon=True)
     _worker.start()
 

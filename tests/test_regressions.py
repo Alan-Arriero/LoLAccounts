@@ -276,6 +276,47 @@ class AccountRegressionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(account["flex_tier"], "GOLD")
             self.assertEqual(account["flex_rank"], "I")
 
+    async def test_refresh_rank_recovers_stale_puuid_from_riot_id(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            database = Path(temporary) / "accounts.db"
+
+            async def riot_get(url: str, **_kwargs):
+                if "/league/v4/" in url and "stale-puuid" in url:
+                    raise HTTPException(502, app._RIOT_BAD_REQUEST_DETAIL)
+                if "accounts/by-riot-id" in url:
+                    return {"puuid": "current-puuid"}
+                if "/league/v4/" in url and "current-puuid" in url:
+                    return [{
+                        "queueType": "RANKED_SOLO_5x5", "tier": "EMERALD",
+                        "rank": "IV", "leaguePoints": 98, "wins": 20, "losses": 18,
+                    }]
+                raise AssertionError(f"Unexpected Riot API URL: {url}")
+
+            with (
+                patch.object(app, "DB_PATH", database),
+                patch.object(app, "connect", side_effect=lambda: closing_connection(database)),
+                patch.object(app, "riot_get", new=AsyncMock(side_effect=riot_get)),
+            ):
+                app.init_db()
+                with app.connect() as db:
+                    account_id = db.execute(
+                        "INSERT INTO accounts(game_name,tag_line,puuid) VALUES(?,?,?)",
+                        ("Elensito", "01234", "stale-puuid"),
+                    ).lastrowid
+
+                await app._refresh_rank(account_id, "stale-puuid")
+
+                with app.connect() as db:
+                    account = db.execute(
+                        "SELECT puuid,tier,rank,league_points FROM accounts WHERE id=?",
+                        (account_id,),
+                    ).fetchone()
+
+            self.assertEqual(
+                (account["puuid"], account["tier"], account["rank"], account["league_points"]),
+                ("current-puuid", "EMERALD", "IV", 98),
+            )
+
     async def test_linking_riot_id_saves_both_queue_ranks(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             database = Path(temporary) / "accounts.db"
@@ -395,20 +436,27 @@ class RiotLoginRegressionTests(unittest.TestCase):
 
 
 class UpdaterRegressionTests(unittest.TestCase):
-    def test_update_worker_checks_only_once(self) -> None:
-        checked_states = iter(("current", "ready"))
+    def test_update_worker_rechecks_while_app_is_open(self) -> None:
+        class StopAfterSecondWait:
+            waits = 0
 
-        def check_for_updates():
-            updater._set(state=next(checked_states))
+            def is_set(self):
+                return self.waits >= 2
 
+            def wait(self, interval):
+                self.assert_interval = interval
+                self.waits += 1
+                return self.waits >= 2
+
+        stop = StopAfterSecondWait()
         with (
-            patch.object(updater, "_check_and_download", side_effect=check_for_updates) as check,
-            patch.object(updater.time, "sleep") as sleep,
+            patch.object(updater, "_stop", stop),
+            patch.object(updater, "_check_and_download") as check,
         ):
             updater._update_worker()
 
-        check.assert_called_once_with()
-        sleep.assert_not_called()
+        self.assertEqual(stop.assert_interval, updater.UPDATE_CHECK_INTERVAL)
+        check.assert_has_calls([unittest.mock.call(), unittest.mock.call()])
 
     def test_start_does_not_restart_update_check_in_same_process(self) -> None:
         worker = Mock()
@@ -430,8 +478,9 @@ class UpdaterRegressionTests(unittest.TestCase):
             archive.writestr("Rift Vault/_internal/static/index.html", b"app")
         archive_bytes = archive_buffer.getvalue()
         current_version_parts = updater.CURRENT_VERSION.rsplit(".", 1)
-        latest_version = f"{current_version_parts[0]}.{int(current_version_parts[1]) + 1}"
-        latest_tag = f"v{latest_version}"
+        first_version = f"{current_version_parts[0]}.{int(current_version_parts[1]) + 1}"
+        latest_version = f"{current_version_parts[0]}.{int(current_version_parts[1]) + 2}"
+        release_tags = iter((f"v{first_version}", f"v{latest_version}", f"v{latest_version}"))
         requested_urls: list[str] = []
         client_options: dict = {}
 
@@ -473,7 +522,7 @@ class UpdaterRegressionTests(unittest.TestCase):
             def get(self, url):
                 requested_urls.append(url)
                 return Response({
-                    "tag_name": latest_tag,
+                    "tag_name": next(release_tags),
                     "assets": [{
                         "name": "LoLAccounts-windows-x64.zip",
                         "size": len(archive_bytes),
@@ -499,10 +548,15 @@ class UpdaterRegressionTests(unittest.TestCase):
                 updater._check_and_download()
                 result = updater.status()
 
-        self.assertEqual(requested_urls[0], updater.API)
-        self.assertEqual(requested_urls[1], "https://example.test/latest.zip")
+        self.assertEqual(requested_urls, [
+            updater.API,
+            "https://example.test/latest.zip",
+            updater.API,
+            "https://example.test/latest.zip",
+            updater.API,
+        ])
         self.assertEqual(result["state"], "ready")
-        self.assertEqual(result["latest_version"], latest_tag)
+        self.assertEqual(result["latest_version"], f"v{latest_version}")
         self.assertEqual(Path(result["payload"]).name, "Rift Vault")
         self.assertIsInstance(client_options["verify"], ssl.SSLContext)
         self.assertTrue(client_options["verify"].check_hostname)

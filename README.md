@@ -30,7 +30,7 @@ Al añadir una cuenta puedes guardar el usuario y la contraseña de Riot. La con
 
 ## Descargas y actualizaciones
 
-Cada tag v* genera una release pública de Windows en GitHub Actions. Extrae el ZIP y ejecuta Rift Vault.exe. Al iniciar, la app consulta una sola vez la release pública más reciente (no la versión inmediatamente siguiente); no vuelve a buscar actualizaciones mientras permanece abierta. Si encuentra una versión nueva, la descarga con indicador de progreso y ofrece reiniciarse para instalarla. El actualizador conserva .env y league_accounts.db.
+Cada tag v* genera una release pública de Windows en GitHub Actions. Extrae el ZIP y ejecuta Rift Vault.exe. La app comprueba la release pública más reciente al iniciar y cada cinco minutos mientras permanece abierta. Si encuentra una versión nueva, la descarga con indicador de progreso y muestra el aviso para reiniciar e instalarla. Si aparece otra release mientras descarga, vuelve a comprobar GitHub y prepara la última disponible. El actualizador conserva .env y league_accounts.db.
 
 Si una versión instalada no llega a abrir la interfaz, descarga e instala manualmente la release actual. Una vez que la aplicación inicia normalmente, las versiones posteriores pueden actualizarse automáticamente.
 
